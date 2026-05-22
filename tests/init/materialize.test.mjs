@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { planBotFiles, materializeBotFiles, aliasBlock } from '../../scripts/lib/materialize.mjs';
 
 test('planBotFiles rejects provisional BOT_WD', () => {
@@ -20,7 +21,18 @@ test('materializeBotFiles writes run and infra launch files with parameterized p
   const files = materializeBotFiles({ confirmed_repo_root: root, confirmed_bot_wd: bot, confirmed_state_dir: state });
   assert.ok(existsSync(files.run));
   assert.match(readFileSync(files.run, 'utf8'), new RegExp(`BOT_WD="${bot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
-  assert.match(readFileSync(files.infra, 'utf8'), /DISCORD_STATE_DIR=/);
+  const runText = readFileSync(files.run, 'utf8');
+  const infraText = readFileSync(files.infra, 'utf8');
+  assert.match(runText, /LAUNCH_CMD=/);
+  assert.match(runText, /CODEX_RESUME_FLAGS=.*danger-full-access/);
+  assert.match(infraText, /DISCORD_STATE_DIR=/);
+  assert.match(infraText, /codex app-server --listen/);
+  assert.match(infraText, /examples\/bot\.py/);
+  assert.match(infraText, /app-server ready/);
+  assert.match(infraText, /sed 's#\^ws:\/\/#http:\/\/#'/);
+  assert.doesNotMatch(infraText, /replace this guide command/);
+  execFileSync('bash', ['-n', files.run]);
+  execFileSync('bash', ['-n', files.infra]);
   rmSync(root, { recursive: true, force: true });
   rmSync(bot, { recursive: true, force: true });
   rmSync(state, { recursive: true, force: true });
@@ -87,7 +99,7 @@ test('aliasBlock gives a tmux-only Discord flow and YOLO helpers without cmux', 
   assert.doesNotMatch(text, /cmux/i);
 });
 
-test('aliasBlock exports heartbeat env from selected progress cadence', () => {
+test('aliasBlock delegates startup environment to the materialized run script', () => {
   const text = aliasBlock({
     confirmed_repo_root: '/repo/ThisCodex',
     confirmed_bot_wd: '/bots/reviewer',
@@ -95,6 +107,8 @@ test('aliasBlock exports heartbeat env from selected progress cadence', () => {
     session: 'thiscodex',
     answers: { progress_report_cadence: '1m' },
   });
-  assert.match(text, /THISCODEX_PROGRESS_CADENCE='1m'/);
-  assert.match(text, /THISCODEX_HEARTBEAT_SEC='60'/);
+  assert.match(text, /alias thiscodex-start='\/bots\/reviewer\/run\.sh'/);
+  assert.match(text, /alias thiscodex-discord='\/bots\/reviewer\/run\.sh'/);
+  assert.doesNotMatch(text, /THISCODEX_PROGRESS_CADENCE/);
+  assert.doesNotMatch(text, /THISCODEX_HEARTBEAT_SEC/);
 });
